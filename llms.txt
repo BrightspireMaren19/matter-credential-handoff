@@ -1,0 +1,19 @@
+# matter-credential-handoff
+
+> Scoped tenant credentials and owner offboarding for a legal matter desk.
+
+## What this repository proves
+
+User outcome: Coordinate tenant credential revocation and owner deletion alongside matter delivery decisions.
+Use case: Legal tenant credential handoff
+The Infrai integration is demonstrated in runnable source, not only described in this file.
+
+Language: typescript
+Backend: Infrai — one key, one bill. AI is OpenAI-compatible (base_url https://api.infrai.cc/v1); infra is plain REST (POST https://api.infrai.cc/v1/...).
+Canonical call: `const baseURL = 'https://api.infrai.cc'`
+
+Infrai capabilities used: account.keys.create, account.keys.revoke, auth.user.create, auth.user.delete
+Runnable entry points: see README.md
+Verification sources: `src/matter_followup.test.ts`
+Docs: https://docs.infrai.cc
+Full machine-readable API spec (for AI coding agents): https://docs.infrai.cc/llms.txt

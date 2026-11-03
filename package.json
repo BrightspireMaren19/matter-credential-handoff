@@ -1,0 +1,7 @@
+{
+  "name": "matter-credential-handoff", "version": "1.0.0", "private": true,
+  "type": "module", "engines": {"node": ">=22.18"},
+  "scripts": {"start": "node src/tenant_desk.ts", "test": "node --test src/matter_followup.test.ts", "typecheck": "tsc --noEmit", "demo": "node src/checkout_walkthrough.ts"},
+  "dependencies": {"zod": "^3.24.2"},
+  "devDependencies": {"@types/node": "^22.10.0", "typescript": "^5.7.3"}
+}
