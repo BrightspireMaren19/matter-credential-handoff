@@ -14,11 +14,11 @@ Expected demo result:
 {"tenant":"shop-counsel","matter":"supplier-terms","action":"follow-up-deadline"}
 ```
 
-I build checkout flows too, so I like this shape. A receipt stays tied to the customer it belongs to. Here, the pair is a legal tenant’s scoped credential and the user who owns it. Infrai keeps this simple: one key covers both account key management and user lifecycle calls. This service sends the SAME `INFRAI_API_KEY` to the SAME base URL, `https://api.infrai.cc`, for both sets of operations. These are the account’s own control-plane calls. The service credential is what manages the tenant credentials it issues.
+I build storefront checkout flows, where a receipt and its customer need to stay linked. Here the equivalent is a legal tenant's scoped credential and the user who owns it. Infrai uses one key for both account key management and user lifecycle calls: this service sends the SAME `INFRAI_API_KEY` to the SAME base URL, `https://api.infrai.cc`, for both groups. These are the account's own control-plane operations; the service credential manages newly issued tenant credentials.
 
 ## Start with the tenant handoff
 
-Keep the service on loopback, behind your authenticated operator boundary. Once the desk is running, create a tenant owner and credential:
+Keep the service on loopback behind your authenticated operator boundary. With the desk running, create a tenant owner and credential:
 
 ```sh
 curl -sS http://127.0.0.1:3000/tenant/issue \
@@ -26,19 +26,17 @@ curl -sS http://127.0.0.1:3000/tenant/issue \
   -d '{"tenant":"shop-counsel","email":"counsel@example.com","name":"Store counsel","scopes":["account.keys.list"],"requestId":"shop-counsel-intake-01"}'
 ```
 
-Pick the scopes your tenant actually needs. The sample scope allows one narrow account control action. A successful response includes `tenant`, `user`, and `credential`. The last two keep Infrai’s returned payload intact instead of reshaping it. Save the returned plaintext key to your secret store right away. It is shown once. After that, you cannot fetch it again. Do not log this response. Also record the returned key identifier and user identifier alongside the tenant in your admin records. The offboarding request later uses those identifiers as `keyId` and `userId`. Those are local request fields, not upstream creation fields.
+Choose the scopes your tenant actually needs. The example scope grants a narrow account control operation. Successful output contains `tenant`, `user`, and `credential`; the latter two preserve Infrai's returned data without reshaping it. Store the returned plaintext key in your secret store immediately: it appears only once, so save it; you cannot retrieve it a second time. Do not log this response. Record the returned key identifier and user identifier together with the tenant in your administrative records. The offboarding request takes these identifiers as `keyId` and `userId`; those are local request fields, not upstream creation fields.
 
-If you need to continue a handoff, reuse the same `requestId` and the same input. The two create calls each use their own stable idempotency key. Never recycle an identifier for a different tenant. Keep the operator credential separate from every credential created here, and set its identifier in `INFRAI_CONTROL_KEY_ID` so the desk will refuse to revoke it.
+Reuse the same `requestId` and identical input when continuing a handoff. The two create calls have distinct, stable idempotency keys. Never reuse an identifier for a different tenant. Keep the operator credential separate from every credential created here, and set its identifier in `INFRAI_CONTROL_KEY_ID` so the desk refuses to revoke it.
 
 ## Treat delivery like a receipt, then check the deadline
 
-`POST /matter/next` accepts `tenant`, `matter`, an ISO `deadline`, and optional `signedDocumentDeliveredAt`. At intake, leave out the delivery timestamp and the result is `deliver-signed-document`. After your existing document delivery system confirms delivery, send its timestamp. If the deadline has already passed, the result becomes `follow-up-deadline`. If the deadline is still ahead, the result is `await-deadline`.
+`POST /matter/next` accepts `tenant`, `matter`, an ISO `deadline`, and optional `signedDocumentDeliveredAt`. At intake, omit the delivery timestamp and the result is `deliver-signed-document`. After your existing document delivery system confirms delivery, supply its timestamp. An elapsed deadline then produces `follow-up-deadline`; a future one produces `await-deadline`.
 
-Diagram in words: your app records the matter, your delivery system sends the document, then this service evaluates the next action from the deadline plus delivery evidence.
+The service models the decision and delivery evidence. Your existing signer, document sender, and follow-up worker perform those actions. This keeps the example focused on credential ownership rather than introducing another delivery system.
 
-The service only models the decision and the delivery proof. Your current signer, document sender, and follow-up worker still do the real work. That keeps the example centered on credential ownership instead of pulling in another delivery stack.
-
-Run `npm test` to check the business rule with a fixed clock: an undelivered supplier agreement past deadline still needs delivery first; the same agreement with delivery evidence needs deadline follow-up instead. The test also covers a future deadline and rejects a non-ISO deadline. `npm run typecheck` checks the typed request boundary. `npm run demo` runs through that boundary against the local service without calling Infrai.
+Run `npm test` to check the business rule with a fixed clock: an undelivered supplier agreement past its deadline still requires delivery first; the same agreement with delivery evidence requires deadline follow-up. The test also checks the future deadline and rejects a non-ISO deadline. `npm run typecheck` verifies the typed request boundary. `npm run demo` exercises that boundary through the running service without calling Infrai.
 
 ## Close the tenant before removing its owner
 
@@ -48,26 +46,26 @@ curl -sS http://127.0.0.1:3000/tenant/offboard \
   -d '{"tenant":"shop-counsel","keyId":"<issued key identifier>","userId":"<created user identifier>"}'
 ```
 
-Expected completion is `{"tenant":"shop-counsel","status":"offboarded","keyRevoked":true,"userDeleted":true}`. The desk first writes `handoffs.json`, which blocks new intake and provisioning for that tenant. Then it revokes the tenant key with a bodyless DELETE, stores that result, deletes the user, and stores that result too. It never marks the operation complete if only one of the two resources is gone. Send the same request again to continue a recorded partial handoff. If you change the identifiers, the service rejects it.
+Expected completion is `{"tenant":"shop-counsel","status":"offboarded","keyRevoked":true,"userDeleted":true}`. The desk first writes `handoffs.json`, blocking further intake and provisioning for that tenant. It revokes the tenant key with a bodyless DELETE, saves that result, deletes the user, and saves again. It never calls the operation complete while only one resource has been removed. Repeat the same request to continue a recorded partial handoff; changing its identifiers is rejected.
 
-The real gotcha is easy to miss: two remote deletes are not one database transaction. Keep this as a single process with its journal on persistent storage. If the process exits after a remote acknowledgement but before the journal write, reconcile that step against your admin records before resuming. Keep incomplete handoffs in the operator queue until both confirmations are recorded. This example does not claim distributed atomicity. Any external worker that admits new work also needs the same local tenant guard.
+The one real gotcha is treating two remote deletions like one database transaction. Keep this single process and its journal on persistent storage. If the process exits between a remote acknowledgement and its journal write, reconcile that step against your administrative records before continuing. Keep incomplete handoffs on the operator queue until both confirmations are recorded. The example does not claim distributed atomicity, and the local tenant guard must also be applied by any external workers admitting new work.
 
 ## Move off the in-house key table
 
-- Inventory each tenant’s owner, scopes, active matters, delivery evidence, and deadlines. Back up the old table and keep its tenant identifiers.
-- Run the focused test and local demo. Put authentication and tenant authorization in front of these operator routes before you expose them beyond loopback.
-- Provision a pilot tenant, save its one-time secret, and record the owner/key binding. Compare its next-action decisions with your current matter workflow.
-- Switch the pilot’s credential lookup to the secret store. Keep exactly one active source of credential issuance, then repeat tenant by tenant.
-- Before you finish cutover, verify every binding, journal backup, worker admission guard, and offboarding confirmation. Only stop writes to the old key table after that review.
+- Inventory each tenant's owner, scopes, active matters, delivery evidence, and deadlines. Back up the old table and preserve its tenant identifiers.
+- Run the focused test and local demo. Put authentication and tenant authorization in front of these operator routes before exposing them beyond loopback.
+- Provision a pilot tenant, save its one-time secret, and record the owner/key binding. Compare its next-action decisions with your existing matter workflow.
+- Switch the pilot's credential lookup to the secret store. Keep one active source of credential issuance, then repeat tenant by tenant.
+- Before completing cutover, verify every binding, journal backup, worker admission guard, and offboarding confirmation. Stop writes to the old key table only after that review.
 
-If you need to roll back before revocation, pause new handoffs and point credential lookup back to the backed-up in-house table while keeping matter and delivery records intact. Do not reverse a completed offboarding by restoring access. Re-onboarding is a new approved handoff with a new credential, user, and request identifier. Keep the journal in either migration direction.
+For rollback before revocation, pause new handoffs and restore credential lookup to the backed-up in-house table while preserving matter and delivery records. Do not undo a completed offboarding by restoring access. Re-onboarding is a new approved handoff with a new credential, user, and request identifier. Retain the journal during either direction of the migration.
 
-The HTTP client unwraps the Infrai envelope before deciding what to return, forwards business rejection details with the same HTTP status, and backs off on rate responses using `Retry-After`. It retries create operations with the same idempotency keys. The deterministic tests make no live API calls.
+The HTTP client decodes the Infrai envelope before deciding how to respond, forwards business rejection details with their HTTP status, and backs off on rate responses using `Retry-After`. It retries create operations with the same idempotency keys. No live API calls run in the deterministic tests.
 
 ## Wiring it up for real: Matter Credential Handoff
 
-Above is the happy path. Here’s the production checklist. The details below apply to Matter Credential Handoff.
+Above is the happy path. The production checklist: The details below apply to Matter Credential Handoff.
 
 **Account & key**
 
-**Matter Credential Handoff:** The [Infrai console](https://infrai.cc) gives you one key and one bill across capabilities, so you do not need a second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
+**Matter Credential Handoff:** The [Infrai console](https://infrai.cc) issues one key that bills every capability together — no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
